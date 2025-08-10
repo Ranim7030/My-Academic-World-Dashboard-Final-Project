@@ -1,0 +1,9 @@
+dash==2.16.1
+dash-bootstrap-components==1.6.0
+dash-cytoscape==0.3.0
+plotly==5.22.0
+python-dotenv==1.0.1
+mysql-connector-python==9.0.0
+pymongo==4.7.2
+neo4j==5.22.0
+gunicorn==22.0.0
