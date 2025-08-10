@@ -2,7 +2,7 @@ import os
 from typing import Any, Dict, List, Tuple
 
 import plotly.express as px
-from dash import Dash, Input, Output, dcc, html
+from dash import Dash, Input, Output, dcc, html, dash_table
 import dash_bootstrap_components as dbc
 import dash_cytoscape as cyto
 from dotenv import load_dotenv
@@ -13,9 +13,9 @@ from mysql_utils import (
     ping_mysql,
 )
 from mongodb_utils import (
-    top_status_breakdown,
     count_documents,
     ping_mongo,
+    search_publications,
 )
 from neo4j_utils import (
     fetch_person_relation_graph,
@@ -37,10 +37,12 @@ def demo_mysql_sales() -> Tuple[List[str], List[float]]:
     return categories, totals
 
 
-def demo_mongo_status() -> Tuple[List[str], List[int]]:
-    statuses = ["Shipped", "Processing", "Cancelled", "Returned"]
-    counts = [420, 260, 70, 35]
-    return statuses, counts
+def demo_publications() -> List[Dict[str, Any]]:
+    return [
+        {"title": "Deep Learning for NLP", "authors": "Smith, J.; Doe, A.", "year": 2021, "journal": "AI Journal"},
+        {"title": "Graph Databases in Practice", "authors": "Lee, K.", "year": 2020, "journal": "Data Systems"},
+        {"title": "Scalable ETL on Cloud", "authors": "Patel, R.; Kim, S.", "year": 2019, "journal": "CloudEng"},
+    ]
 
 
 def demo_neo4j_elements() -> List[Dict[str, Any]]:
@@ -98,11 +100,42 @@ app.layout = dbc.Container(
             ],
             className="mb-4",
         ),
-        # Charts/Graph widgets (3)
+        # Charts/Search/Graph widgets (3)
         dbc.Row(
             [
                 dbc.Col(dbc.Card([dbc.CardHeader("Top Categories (MySQL)"), dbc.CardBody(dcc.Graph(id="chart-mysql"))]), md=4),
-                dbc.Col(dbc.Card([dbc.CardHeader("Order Status Breakdown (MongoDB)"), dbc.CardBody(dcc.Graph(id="chart-mongo"))]), md=4),
+                dbc.Col(
+                    dbc.Card(
+                        [
+                            dbc.CardHeader("Search Publications (MongoDB)"),
+                            dbc.CardBody(
+                                [
+                                    dcc.Input(
+                                        id="pub-search",
+                                        placeholder="Enter keyword (e.g., graph, learning, cloud)...",
+                                        type="text",
+                                        debounce=True,
+                                        style={"width": "100%", "marginBottom": "0.5rem"},
+                                    ),
+                                    dash_table.DataTable(
+                                        id="pub-results",
+                                        columns=[
+                                            {"name": "Title", "id": "title"},
+                                            {"name": "Authors", "id": "authors"},
+                                            {"name": "Year", "id": "year"},
+                                            {"name": "Journal", "id": "journal"},
+                                        ],
+                                        data=[],
+                                        page_size=6,
+                                        style_table={"height": "360px", "overflowY": "auto"},
+                                        style_cell={"textAlign": "left", "fontSize": 12},
+                                    ),
+                                ]
+                            ),
+                        ]
+                    ),
+                    md=4,
+                ),
                 dbc.Col(
                     dbc.Card(
                         [
@@ -232,26 +265,31 @@ def update_mysql_chart(_):
 
 
 @app.callback(
-    Output("chart-mongo", "figure"),
-    Input("refresh-interval", "n_intervals"),
+    Output("pub-results", "data"),
+    Input("pub-search", "value"),
 )
-def update_mongo_chart(_):
-    try:
-        if not USE_DEMO_DATA:
-            rows = top_status_breakdown("orders", limit=10)
-            if rows and all(k in rows[0] for k in ("_id", "count")):
-                statuses = [r.get("_id", "") for r in rows]
-                counts = [r.get("count", 0) for r in rows]
-            else:
-                statuses, counts = demo_mongo_status()
-        else:
-            statuses, counts = demo_mongo_status()
-    except Exception:
-        statuses, counts = demo_mongo_status()
+def update_publication_results(keyword):
+    if not keyword or not keyword.strip():
+        return demo_publications() if USE_DEMO_DATA else []
 
-    fig = px.pie(names=statuses, values=counts, title="Order Status Breakdown")
-    fig.update_layout(margin=dict(l=10, r=10, t=40, b=10), height=420)
-    return fig
+    try:
+        if USE_DEMO_DATA:
+            # Simple demo matching
+            kw = keyword.lower()
+            return [
+                p for p in demo_publications()
+                if kw in p["title"].lower() or kw in str(p.get("authors", "")).lower() or kw in str(p.get("journal", "")).lower()
+            ]
+        else:
+            results = search_publications(keyword=keyword, collection_name=os.getenv("PUBLICATIONS_COLLECTION", "publications"), limit=20)
+            # Normalize authors field to string if it's a list
+            for r in results:
+                authors = r.get("authors")
+                if isinstance(authors, list):
+                    r["authors"] = ", ".join(map(str, authors))
+            return results
+    except Exception:
+        return demo_publications()
 
 
 @app.callback(

@@ -64,3 +64,43 @@ def top_status_breakdown(collection_name: str, limit: int = 10) -> List[Dict[str
         {"$limit": limit},
     ]
     return aggregate_collection(collection_name, pipeline)
+
+
+def search_publications(keyword: str, collection_name: str = "publications", limit: int = 20) -> List[Dict[str, Any]]:
+    """Search publications by keyword using MongoDB.
+
+    Prefers $text search if a text index exists; falls back to case-insensitive regex on title/authors/journal.
+    Returns a list of dicts with keys: title, authors, year, journal.
+    """
+    if not keyword or not keyword.strip():
+        return []
+
+    db = get_database()
+    collection: Collection = db[collection_name]
+
+    # Try text search first
+    try:
+        cursor = collection.find(
+            {"$text": {"$search": keyword}},
+            {
+                "_id": 0,
+                "title": 1,
+                "authors": 1,
+                "year": 1,
+                "journal": 1,
+                "score": {"$meta": "textScore"},
+            },
+        ).sort([("score", {"$meta": "textScore"})]).limit(int(limit))
+        results = list(cursor)
+        # Remove score if present
+        for r in results:
+            r.pop("score", None)
+        return results
+    except Exception:
+        # Fallback to regex search
+        regex = {"$regex": keyword, "$options": "i"}
+        cursor = collection.find(
+            {"$or": [{"title": regex}, {"authors": regex}, {"journal": regex}]},
+            {"_id": 0, "title": 1, "authors": 1, "year": 1, "journal": 1},
+        ).limit(int(limit))
+        return list(cursor)
